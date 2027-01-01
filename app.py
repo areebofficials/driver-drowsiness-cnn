@@ -36,13 +36,11 @@ st.write(
 # LOAD MODEL & HAAR CASCADES
 # ==========================================
 def get_cascade_path(filename):
-  # 1. Pehle cv2 package folder ke andar dhoondhein
   cv2_dir = os.path.dirname(cv2.__file__)
   candidate_1 = os.path.join(cv2_dir, "data", filename)
   if os.path.exists(candidate_1):
     return candidate_1
 
-  # 2. Agar wahan na mile to full raw GitHub URL se download karein
   if not os.path.exists(filename):
     base_url = "https://githubusercontent.com"
     urllib.request.urlretrieve(base_url + filename, filename)
