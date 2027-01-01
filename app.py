@@ -33,29 +33,30 @@ st.write(
 
 
 # ==========================================
-# LOAD MODEL & HAAR CASCADES (WITH AUTO-FALLBACK)
+# LOAD MODEL & HAAR CASCADES
 # ==========================================
+def get_cascade_path(filename):
+  # 1. Pehle cv2 package folder ke andar dhoondhein
+  cv2_dir = os.path.dirname(cv2.__file__)
+  candidate_1 = os.path.join(cv2_dir, "data", filename)
+  if os.path.exists(candidate_1):
+    return candidate_1
+
+  # 2. Agar wahan na mile to full raw GitHub URL se download karein
+  if not os.path.exists(filename):
+    base_url = "https://githubusercontent.com"
+    urllib.request.urlretrieve(base_url + filename, filename)
+  return filename
+
+
 @st.cache_resource
 def load_assets():
   model = tf.keras.models.load_model("drowsiness_cnn_model.keras")
+  face_path = get_cascade_path("haarcascade_frontalface_default.xml")
+  eye_path = get_cascade_path("haarcascade_eye.xml")
 
-  face_xml = "haarcascade_frontalface_default.xml"
-  eye_xml = "haarcascade_eye.xml"
-
-  # Agar file local folder mein nahi hai to official OpenCV GitHub se download karein
-  if not os.path.exists(face_xml):
-    urllib.request.urlretrieve(
-        "https://githubusercontent.com",
-        face_xml,
-    )
-  if not os.path.exists(eye_xml):
-    urllib.request.urlretrieve(
-        "https://githubusercontent.com",
-        eye_xml,
-    )
-
-  face_cascade = cv2.CascadeClassifier(face_xml)
-  eye_cascade = cv2.CascadeClassifier(eye_xml)
+  face_cascade = cv2.CascadeClassifier(face_path)
+  eye_cascade = cv2.CascadeClassifier(eye_path)
   return model, face_cascade, eye_cascade
 
 
