@@ -47,11 +47,9 @@ except Exception as e:
   st.error(f"❌ Error loading model: {e}")
   st.stop()
 
-# Sidebar Calibration
+# Sidebar Calibration (Default set to True so Open=Open & Closed=Closed)
 st.sidebar.header("⚙️ Calibration & Settings")
-flip_labels = st.sidebar.checkbox(
-    "🔄 Flip Class Labels (Agar Open ko Closed dikhaye)", value=False
-)
+flip_labels = st.sidebar.checkbox("🔄 Flip Class Labels", value=True)
 threshold = st.sidebar.slider("Detection Threshold", 0.1, 0.9, 0.5, 0.05)
 
 
@@ -85,8 +83,8 @@ if st.sidebar.button("🔊 Test Alarm Sound"):
 
 # Camera Input
 st.info(
-    "👇 Camera se photo lein. Agar aankhein khuli hone par 'Closed' dikhaye to"
-    " left sidebar mein **'🔄 Flip Class Labels'** tick kar dein."
+    "👇 Camera se photo lein (aankhein khuli rakh kar ya band rakh kar test"
+    " karein)."
 )
 cam_img = st.camera_input("Capture Driver Face")
 
