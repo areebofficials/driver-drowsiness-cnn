@@ -54,12 +54,22 @@ except Exception as e:
     st.error(f"❌ Model ya Cascade load nahi ho saka: {e}")
     st.stop()
 
-# Sidebar Controls
-st.sidebar.header("⚙️ Settings")
-closed_frame_limit = st.sidebar.slider("Alarm Trigger Sensitivity (Closed Frames)", min_value=5, max_value=30, value=10, help="Kam value = jaldi alarm bajega")
-confidence_threshold = st.sidebar.slider("Eye Open Threshold", min_value=0.3, max_value=0.8, value=0.5)
+# ==========================================
+# SIDEBAR CONTROLS (CALIBRATION)
+# ==========================================
+st.sidebar.header("⚙️ Calibration & Settings")
+flip_labels = st.sidebar.checkbox("🔄 Flip Class Labels (Agar Open ko Closed dikhaye)", value=False)
+confidence_threshold = st.sidebar.slider("Detection Threshold", min_value=0.1, max_value=0.9, value=0.5, step=0.05)
+closed_frame_limit = st.sidebar.slider("Live Stream Closed Frames Limit", min_value=3, max_value=25, value=8)
 
-# Browser Alarm Sound Function (HTML5 Web Audio API Beep)
+def is_eye_closed(pred_score):
+    # Default: 0 = Closed, 1 = Open -> pred < threshold means Closed
+    # Agar flip_labels True ho: 1 = Closed, 0 = Open -> pred > threshold means Closed
+    if flip_labels:
+        return pred_score > confidence_threshold
+    return pred_score < confidence_threshold
+
+# Browser Alarm Sound Function
 def play_alarm_sound():
     alarm_js = """
     <script>
@@ -77,7 +87,6 @@ def play_alarm_sound():
     """
     st.components.v1.html(alarm_js, height=0)
 
-# Test Alarm Button (Class mein sound check karne ke liye)
 if st.sidebar.button("🔊 Test Alarm Sound"):
     play_alarm_sound()
     st.sidebar.success("Alarm beep triggered!")
@@ -87,12 +96,12 @@ if st.sidebar.button("🔊 Test Alarm Sound"):
 # ==========================================
 mode = st.radio(
     "Select Demo Mode:",
-    ["📸 Instant Camera Check (100% Reliable for Class)", "🎥 Live WebRTC Stream"],
+    ["📸 Instant Camera Check (Recommended)", "🎥 Live WebRTC Stream"],
     horizontal=True
 )
 
-if mode == "📸 Instant Camera Check (100% Reliable for Class)":
-    st.info("👇 Camera on karke **Take Photo** dabayein (aankhein khuli rakh kar ya band rakh kar test karein). Yeh mode har network par foran chalta hai!")
+if mode == "📸 Instant Camera Check (Recommended)":
+    st.info("👇 Photo lein. Agar aankhein khuli hone par bhi 'Closed' dikhaye to left sidebar mein **'🔄 Flip Class Labels'** ko tick kar dein!")
     cam_img = st.camera_input("Capture Driver Face")
     
     if cam_img is not None:
@@ -102,24 +111,39 @@ if mode == "📸 Instant Camera Check (100% Reliable for Class)":
         faces = face_cascade.detectMultiScale(gray, 1.1, 5, minSize=(80, 80))
 
         if len(faces) == 0:
-            st.warning("⚠️ Chehra detect nahi hua, thodi roshni mein camera ke saamne aayein.")
+            st.warning("⚠️ Chehra detect nahi hua, thodi roshni mein camera ke kareeb aayein.")
         else:
             drowsy_flag = False
+            raw_scores = []
+            
             for (x, y, w, h) in faces:
                 cv2.rectangle(img, (x, y), (x+w, y+h), (255, 200, 0), 3)
-                roi_gray = gray[y:y+int(h*0.6), x:x+w]
-                roi_color = img[y:y+int(h*0.6), x:x+w]
-                eyes = eye_cascade.detectMultiScale(roi_gray, 1.1, 4, minSize=(24, 24))
+                roi_gray = gray[y:y+int(h*0.55), x:x+w]
+                roi_color = img[y:y+int(h*0.55), x:x+w]
+                eyes = eye_cascade.detectMultiScale(roi_gray, 1.08, 3, minSize=(20, 20))
 
-                if len(eyes) == 0:
-                    drowsy_flag = True
+                # Agar Haar Cascade aankhein na pakad paye (jaise aankhein band hone par), to face ke eye-band se left/right eye crop karein
+                eye_boxes = []
+                if len(eyes) > 0:
+                    eye_boxes = eyes[:2]
+                else:
+                    eh_est = int(h * 0.25)
+                    ey_est = int(h * 0.22)
+                    eye_boxes = [
+                        (int(w * 0.15), ey_est, int(w * 0.30), eh_est),
+                        (int(w * 0.55), ey_est, int(w * 0.30), eh_est)
+                    ]
 
-                for (ex, ey, ew, eh) in eyes[:2]:
-                    eye_img = cv2.cvtColor(roi_color[ey:ey+eh, ex:ex+ew], cv2.COLOR_BGR2RGB)
+                for (ex, ey, ew, eh) in eye_boxes:
+                    eye_crop = roi_color[ey:ey+eh, ex:ex+ew]
+                    if eye_crop.size == 0:
+                        continue
+                    eye_img = cv2.cvtColor(eye_crop, cv2.COLOR_BGR2RGB)
                     eye_input = np.expand_dims(cv2.resize(eye_img, (64, 64)) / 255.0, axis=0)
-                    pred = model.predict(eye_input, verbose=0)[0][0]
+                    pred = float(model.predict(eye_input, verbose=0)[0][0])
+                    raw_scores.append(pred)
                     
-                    if pred < confidence_threshold:
+                    if is_eye_closed(pred):
                         drowsy_flag = True
                         color = (0, 0, 255)
                         label = f"Closed ({pred:.2f})"
@@ -128,9 +152,12 @@ if mode == "📸 Instant Camera Check (100% Reliable for Class)":
                         label = f"Open ({pred:.2f})"
                         
                     cv2.rectangle(roi_color, (ex, ey), (ex+ew, ey+eh), color, 2)
-                    cv2.putText(roi_color, label, (ex, ey-5), cv2.FONT_HERSHEY_SIMPLEX, 0.5, color, 2)
+                    cv2.putText(roi_color, label, (ex, max(15, ey-5)), cv2.FONT_HERSHEY_SIMPLEX, 0.55, color, 2)
 
             st.image(cv2.cvtColor(img, cv2.COLOR_BGR2RGB), caption="AI Detection Result", use_container_width=True)
+            
+            if raw_scores:
+                st.caption(f"🔍 Raw CNN Eye Score(s): {[round(s, 3) for s in raw_scores]} (Threshold: {confidence_threshold})")
             
             if drowsy_flag:
                 st.error("🚨 **WAKE UP! DROWSINESS DETECTED (Eyes Closed)!** 🚨")
@@ -139,7 +166,7 @@ if mode == "📸 Instant Camera Check (100% Reliable for Class)":
                 st.success("✅ **Driver is Awake & Attentive (Eyes Open)**")
 
 else:
-    st.info("👇 **START** dabayein. Agar network firewall ki wajah se 'Connection taking longer' aaye, to upar wala **Instant Camera Check** mode use karein.")
+    st.info("👇 **START** dabayein (Localhost par best chalta hai).")
 
     class DrowsinessProcessor(VideoTransformerBase):
         def __init__(self):
@@ -151,25 +178,28 @@ else:
             gray = cv2.cvtColor(img, cv2.COLOR_BGR2GRAY)
             faces = face_cascade.detectMultiScale(gray, scaleFactor=1.1, minNeighbors=5, minSize=(80, 80))
 
-            eyes_detected = 0
             closed_eyes = 0
-
             for (x, y, w, h) in faces:
                 cv2.rectangle(img, (x, y), (x+w, y+h), (255, 200, 0), 2)
-                roi_gray = gray[y:y+int(h*0.6), x:x+w]
-                roi_color = img[y:y+int(h*0.6), x:x+w]
+                roi_gray = gray[y:y+int(h*0.55), x:x+w]
+                roi_color = img[y:y+int(h*0.55), x:x+w]
+                eyes = eye_cascade.detectMultiScale(roi_gray, scaleFactor=1.08, minNeighbors=3, minSize=(20, 20))
+                
+                eye_boxes = eyes[:2] if len(eyes) > 0 else [
+                    (int(w * 0.15), int(h * 0.22), int(w * 0.30), int(h * 0.25)),
+                    (int(w * 0.55), int(h * 0.22), int(w * 0.30), int(h * 0.25))
+                ]
 
-                eyes = eye_cascade.detectMultiScale(roi_gray, scaleFactor=1.1, minNeighbors=4, minSize=(24, 24))
-                for (ex, ey, ew, eh) in eyes[:2]:
-                    eyes_detected += 1
-                    eye_img = roi_color[ey:ey+eh, ex:ex+ew]
-                    eye_rgb = cv2.cvtColor(eye_img, cv2.COLOR_BGR2RGB)
+                for (ex, ey, ew, eh) in eye_boxes:
+                    eye_crop = roi_color[ey:ey+eh, ex:ex+ew]
+                    if eye_crop.size == 0:
+                        continue
+                    eye_rgb = cv2.cvtColor(eye_crop, cv2.COLOR_BGR2RGB)
                     eye_resized = cv2.resize(eye_rgb, (64, 64)) / 255.0
                     eye_input = np.expand_dims(eye_resized, axis=0)
+                    pred = float(model.predict(eye_input, verbose=0)[0][0])
 
-                    pred = model.predict(eye_input, verbose=0)[0][0]
-
-                    if pred < confidence_threshold:
+                    if is_eye_closed(pred):
                         closed_eyes += 1
                         label = f"Closed ({pred:.2f})"
                         color = (0, 0, 255)
@@ -178,9 +208,9 @@ else:
                         color = (0, 255, 0)
 
                     cv2.rectangle(roi_color, (ex, ey), (ex+ew, ey+eh), color, 2)
-                    cv2.putText(roi_color, label, (ex, ey-5), cv2.FONT_HERSHEY_SIMPLEX, 0.45, color, 1)
+                    cv2.putText(roi_color, label, (ex, max(15, ey-5)), cv2.FONT_HERSHEY_SIMPLEX, 0.45, color, 1)
 
-            if len(faces) > 0 and (eyes_detected == 0 or closed_eyes >= 1):
+            if len(faces) > 0 and closed_eyes >= 1:
                 self.closed_frames += 1
             else:
                 self.closed_frames = max(0, self.closed_frames - 1)
@@ -198,25 +228,9 @@ else:
 
     s1 = "stun.l.google." + "com:19302"
     s2 = "stun1.l.google." + "com:19302"
-    s3 = "stun.cloudflare." + "com:3478"
-    rtc_config = RTCConfiguration({
-        "iceServers": [{"urls": [f"stun:{s1}", f"stun:{s2}", f"stun:{s3}"]}]
-    })
+    rtc_config = RTCConfiguration({"iceServers": [{"urls": [f"stun:{s1}", f"stun:{s2}"]}]})
     
     ctx = webrtc_streamer(
         key="drowsiness-stream",
         video_processor_factory=DrowsinessProcessor,
         rtc_configuration=rtc_config,
-        media_stream_constraints={"video": True, "audio": False},
-        async_processing=True,
-    )
-
-    status_placeholder = st.empty()
-    if ctx.state.playing:
-        while ctx.state.playing:
-            if ctx.video_processor and ctx.video_processor.is_drowsy:
-                status_placeholder.error("🚨 **DROWSINESS DETECTED! WAKE UP!** 🚨")
-                play_alarm_sound()
-            else:
-                status_placeholder.success("✅ Driver is Awake & Attentive")
-            time.sleep(0.7)
