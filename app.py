@@ -56,7 +56,7 @@ except Exception as e:
 
 # Sidebar Controls
 st.sidebar.header("⚙️ Settings")
-closed_frame_limit = st.sidebar.slider("Alarm Trigger Sensitivity (Closed Frames)", min_value=5, max_value=30, value=12, help="Kam value = jaldi alarm bajega")
+closed_frame_limit = st.sidebar.slider("Alarm Trigger Sensitivity (Closed Frames)", min_value=5, max_value=30, value=10, help="Kam value = jaldi alarm bajega")
 confidence_threshold = st.sidebar.slider("Eye Open Threshold", min_value=0.3, max_value=0.8, value=0.5)
 
 # Browser Alarm Sound Function (HTML5 Web Audio API Beep)
@@ -68,22 +68,78 @@ def play_alarm_sound():
     var gain = ctx.createGain();
     osc.type = 'sawtooth';
     osc.frequency.setValueAtTime(880, ctx.currentTime);
-    gain.gain.setValueAtTime(0.5, ctx.currentTime);
+    gain.gain.setValueAtTime(0.6, ctx.currentTime);
     osc.connect(gain);
     gain.connect(ctx.destination);
     osc.start();
-    osc.stop(ctx.currentTime + 0.6);
+    osc.stop(ctx.currentTime + 0.7);
     </script>
     """
     st.components.v1.html(alarm_js, height=0)
 
+# Test Alarm Button (Class mein sound check karne ke liye)
+if st.sidebar.button("🔊 Test Alarm Sound"):
+    play_alarm_sound()
+    st.sidebar.success("Alarm beep triggered!")
+
 # ==========================================
 # MODE SELECTION
 # ==========================================
-mode = st.radio("Select Demo Mode:", ["🎥 Live Webcam Stream (Class Demo)", "📸 Quick Camera / Image Check"], horizontal=True)
+mode = st.radio(
+    "Select Demo Mode:",
+    ["📸 Instant Camera Check (100% Reliable for Class)", "🎥 Live WebRTC Stream"],
+    horizontal=True
+)
 
-if mode == "🎥 Live Webcam Stream (Class Demo)":
-    st.info("👇 **START** button dabayein aur webcam ko face ke saamne rakhein. Agar 2-3 second aankhein band rahein to alarm bajega!")
+if mode == "📸 Instant Camera Check (100% Reliable for Class)":
+    st.info("👇 Camera on karke **Take Photo** dabayein (aankhein khuli rakh kar ya band rakh kar test karein). Yeh mode har network par foran chalta hai!")
+    cam_img = st.camera_input("Capture Driver Face")
+    
+    if cam_img is not None:
+        file_bytes = np.asarray(bytearray(cam_img.read()), dtype=np.uint8)
+        img = cv2.imdecode(file_bytes, 1)
+        gray = cv2.cvtColor(img, cv2.COLOR_BGR2GRAY)
+        faces = face_cascade.detectMultiScale(gray, 1.1, 5, minSize=(80, 80))
+
+        if len(faces) == 0:
+            st.warning("⚠️ Chehra detect nahi hua, thodi roshni mein camera ke saamne aayein.")
+        else:
+            drowsy_flag = False
+            for (x, y, w, h) in faces:
+                cv2.rectangle(img, (x, y), (x+w, y+h), (255, 200, 0), 3)
+                roi_gray = gray[y:y+int(h*0.6), x:x+w]
+                roi_color = img[y:y+int(h*0.6), x:x+w]
+                eyes = eye_cascade.detectMultiScale(roi_gray, 1.1, 4, minSize=(24, 24))
+
+                if len(eyes) == 0:
+                    drowsy_flag = True
+
+                for (ex, ey, ew, eh) in eyes[:2]:
+                    eye_img = cv2.cvtColor(roi_color[ey:ey+eh, ex:ex+ew], cv2.COLOR_BGR2RGB)
+                    eye_input = np.expand_dims(cv2.resize(eye_img, (64, 64)) / 255.0, axis=0)
+                    pred = model.predict(eye_input, verbose=0)[0][0]
+                    
+                    if pred < confidence_threshold:
+                        drowsy_flag = True
+                        color = (0, 0, 255)
+                        label = f"Closed ({pred:.2f})"
+                    else:
+                        color = (0, 255, 0)
+                        label = f"Open ({pred:.2f})"
+                        
+                    cv2.rectangle(roi_color, (ex, ey), (ex+ew, ey+eh), color, 2)
+                    cv2.putText(roi_color, label, (ex, ey-5), cv2.FONT_HERSHEY_SIMPLEX, 0.5, color, 2)
+
+            st.image(cv2.cvtColor(img, cv2.COLOR_BGR2RGB), caption="AI Detection Result", use_container_width=True)
+            
+            if drowsy_flag:
+                st.error("🚨 **WAKE UP! DROWSINESS DETECTED (Eyes Closed)!** 🚨")
+                play_alarm_sound()
+            else:
+                st.success("✅ **Driver is Awake & Attentive (Eyes Open)**")
+
+else:
+    st.info("👇 **START** dabayein. Agar network firewall ki wajah se 'Connection taking longer' aaye, to upar wala **Instant Camera Check** mode use karein.")
 
     class DrowsinessProcessor(VideoTransformerBase):
         def __init__(self):
@@ -111,7 +167,6 @@ if mode == "🎥 Live Webcam Stream (Class Demo)":
                     eye_resized = cv2.resize(eye_rgb, (64, 64)) / 255.0
                     eye_input = np.expand_dims(eye_resized, axis=0)
 
-                    # Prediction: 0 = Closed, 1 = Open
                     pred = model.predict(eye_input, verbose=0)[0][0]
 
                     if pred < confidence_threshold:
@@ -125,7 +180,6 @@ if mode == "🎥 Live Webcam Stream (Class Demo)":
                     cv2.rectangle(roi_color, (ex, ey), (ex+ew, ey+eh), color, 2)
                     cv2.putText(roi_color, label, (ex, ey-5), cv2.FONT_HERSHEY_SIMPLEX, 0.45, color, 1)
 
-            # Drowsiness Counter Logic
             if len(faces) > 0 and (eyes_detected == 0 or closed_eyes >= 1):
                 self.closed_frames += 1
             else:
@@ -142,8 +196,12 @@ if mode == "🎥 Live Webcam Stream (Class Demo)":
 
             return av.VideoFrame.from_ndarray(img, format="bgr24")
 
-    stun_host = "stun.l.google." + "com"
-    rtc_config = RTCConfiguration({"iceServers": [{"urls": [f"stun:{stun_host}:19302"]}]})
+    s1 = "stun.l.google." + "com:19302"
+    s2 = "stun1.l.google." + "com:19302"
+    s3 = "stun.cloudflare." + "com:3478"
+    rtc_config = RTCConfiguration({
+        "iceServers": [{"urls": [f"stun:{s1}", f"stun:{s2}", f"stun:{s3}"]}]
+    })
     
     ctx = webrtc_streamer(
         key="drowsiness-stream",
@@ -153,7 +211,6 @@ if mode == "🎥 Live Webcam Stream (Class Demo)":
         async_processing=True,
     )
 
-    # Audio Beep Loop jab user drowsy ho
     status_placeholder = st.empty()
     if ctx.state.playing:
         while ctx.state.playing:
@@ -163,42 +220,3 @@ if mode == "🎥 Live Webcam Stream (Class Demo)":
             else:
                 status_placeholder.success("✅ Driver is Awake & Attentive")
             time.sleep(0.7)
-
-else:
-    st.info("Agar live stream network ki wajah se slow ho, to yahan se direct photo khinch kar test karein.")
-    cam_img = st.camera_input("Take a photo with eyes open or closed")
-    if cam_img is not None:
-        file_bytes = np.asarray(bytearray(cam_img.read()), dtype=np.uint8)
-        img = cv2.imdecode(file_bytes, 1)
-        gray = cv2.cvtColor(img, cv2.COLOR_BGR2GRAY)
-        faces = face_cascade.detectMultiScale(gray, 1.1, 5)
-
-        if len(faces) == 0:
-            st.warning("⚠️ Chehra detect nahi hua, thodi roshni mein camera ke kareeb aayein.")
-        else:
-            drowsy_flag = False
-            for (x, y, w, h) in faces:
-                cv2.rectangle(img, (x, y), (x+w, y+h), (255, 200, 0), 2)
-                roi_gray = gray[y:y+int(h*0.6), x:x+w]
-                roi_color = img[y:y+int(h*0.6), x:x+w]
-                eyes = eye_cascade.detectMultiScale(roi_gray, 1.1, 4)
-
-                if len(eyes) == 0:
-                    drowsy_flag = True
-
-                for (ex, ey, ew, eh) in eyes[:2]:
-                    eye_img = cv2.cvtColor(roi_color[ey:ey+eh, ex:ex+ew], cv2.COLOR_BGR2RGB)
-                    eye_input = np.expand_dims(cv2.resize(eye_img, (64, 64)) / 255.0, axis=0)
-                    pred = model.predict(eye_input, verbose=0)[0][0]
-                    if pred < confidence_threshold:
-                        drowsy_flag = True
-                        cv2.rectangle(roi_color, (ex, ey), (ex+ew, ey+eh), (0, 0, 255), 2)
-                    else:
-                        cv2.rectangle(roi_color, (ex, ey), (ex+ew, ey+eh), (0, 255, 0), 2)
-
-            st.image(cv2.cvtColor(img, cv2.COLOR_BGR2RGB), caption="Detection Result", use_container_width=True)
-            if drowsy_flag:
-                st.error("🚨 **ALERT: Eyes Closed / Drowsiness Detected!**")
-                play_alarm_sound()
-            else:
-                st.success("✅ **Driver is Awake (Eyes Open)**")
